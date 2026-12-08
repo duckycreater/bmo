@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=BẬT BMO
+Comment=Mở ứng dụng nhận diện rác và phù hiệu
+Exec=/home/bmo/smart_trash_bin/launch_bmo.sh
+Icon=camera-photo
+Terminal=false
+Categories=Utility;
+StartupNotify=true

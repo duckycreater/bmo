@@ -1,0 +1,112 @@
+import numpy as np
+
+from snapshot_recognition import SnapshotCandidate, SnapshotCloudRouter, SnapshotRecognizer
+
+
+class FakeVision:
+    enabled = True
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.images = []
+        self.prompts = []
+
+    def _request_json(self, prompt, images, **_kwargs):
+        self.prompts.append(prompt)
+        self.images.append(images[0].copy())
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def sharp_frame():
+    yy, xx = np.indices((480, 640))
+    pattern = ((xx // 8 + yy // 8) % 2 * 255).astype(np.uint8)
+    return np.dstack([pattern, 255 - pattern, pattern])
+
+
+def test_one_object_uses_crop_second_pass_and_project_category():
+    service = FakeVision([
+        {"objects": [{"bbox": [0.2, 0.2, 0.6, 0.7], "confidence": 0.92}], "image_quality": "good"},
+        {"object_present": True, "waste_name_vi": "chai nhựa", "material_family": "plastic", "category": "organic", "confidence": 0.88, "image_quality": "good"},
+    ])
+    frame = sharp_frame()
+    result = SnapshotRecognizer(service).analyze(frame, "snap-1")
+    assert result.status == "RESULT"
+    assert result.category == "inorganic"
+    assert result.bin_recommendation == "image_right"
+    assert service.images[0].shape == frame.shape
+    assert service.images[1].shape[0] < frame.shape[0]
+    assert service.images[1].shape[1] < frame.shape[1]
+    assert "chai nhựa" not in service.prompts[1]
+
+
+def test_multiple_objects_waits_for_touch_selection():
+    service = FakeVision([{
+        "objects": [
+            {"bbox": [0.1, 0.2, 0.3, 0.5], "confidence": 0.8},
+            {"bbox": [0.6, 0.2, 0.9, 0.6], "confidence": 0.9},
+        ], "image_quality": "good",
+    }])
+    result = SnapshotRecognizer(service).analyze(sharp_frame(), "snap-2")
+    assert result.status == "MULTIPLE"
+    assert len(result.candidates) == 2
+    assert len(service.images) == 1
+
+
+def test_empty_or_invalid_box_is_uncertain_without_fallback():
+    for objects in ([], [{"bbox": [0.8, 0.2, 0.1, 0.5], "confidence": 0.99}]):
+        service = FakeVision([{"objects": objects, "image_quality": "good"}])
+        result = SnapshotRecognizer(service).analyze(sharp_frame(), "snap-empty")
+        assert result.status == "UNCERTAIN"
+        assert not result.waste_name
+
+
+def test_verification_rejects_hand_or_low_confidence():
+    candidate = SnapshotCandidate((0.2, 0.2, 0.8, 0.8), 0.9)
+    for reply in (
+        {"object_present": False, "confidence": 0.9, "image_quality": "good"},
+        {"object_present": True, "waste_name_vi": "vật lạ", "material_family": "other", "category": "unknown", "confidence": 0.3, "image_quality": "good"},
+    ):
+        service = FakeVision([reply])
+        result = SnapshotRecognizer(service).verify(sharp_frame(), candidate, "snap-3")
+        assert result.status == "UNCERTAIN"
+
+
+def test_phone_is_named_and_routed_as_inorganic_not_rejected_as_non_waste():
+    service = FakeVision([{
+        "object_present": True,
+        "waste_name_vi": "điện thoại thông minh",
+        "material_family": "electronics",
+        "category": "inorganic",
+        "confidence": 0.93,
+        "image_quality": "good",
+    }])
+    result = SnapshotRecognizer(service).verify(
+        sharp_frame(), SnapshotCandidate((0.1, 0.1, 0.9, 0.9), 0.95), "phone"
+    )
+    assert result.status == "RESULT"
+    assert result.category == "inorganic"
+    assert result.bin_recommendation == "image_right"
+
+
+def test_network_failure_is_explicit_error():
+    result = SnapshotRecognizer(FakeVision([RuntimeError("429 quota")])).analyze(
+        sharp_frame(), "snap-4"
+    )
+    assert result.status == "ERROR"
+    assert "quota" in result.reason.lower()
+
+
+def test_cloud_router_opens_circuit_and_uses_independent_provider():
+    primary = FakeVision([RuntimeError("timeout")])
+    primary.provider = "gemini"
+    fallback = FakeVision([{"ok": 1}, {"ok": 2}])
+    fallback.provider = "groq"
+    router = SnapshotCloudRouter(primary, fallback, open_seconds=60)
+    image = np.zeros((8, 8, 3), np.uint8)
+    assert router._request_json("x", [image], temperature=0, max_tokens=5)["ok"] == 1
+    assert router._request_json("x", [image], temperature=0, max_tokens=5)["ok"] == 2
+    assert len(primary.images) == 1
+    assert router.last_provider == "groq"

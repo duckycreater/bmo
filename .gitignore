@@ -1,0 +1,16 @@
+.env*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+*.db
+*.db-*
+*.log
+*.pt
+*.onnx
+*.tar
+*.tar.gz
+*.tgz
+/data/
+/logs/
+/models/

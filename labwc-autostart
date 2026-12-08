@@ -1,0 +1,2 @@
+# Smart Trash Bin: show the annotated camera fullscreen on HDMI after login.
+/home/bmo/smart_trash_bin/run_display.sh &

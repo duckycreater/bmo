@@ -1,0 +1,4 @@
+# Optional local OCR fallback. Groq Vision handles badge OCR by default.
+# PaddlePaddle 2.6.x is best installed in a Python 3.11 virtualenv.
+paddlepaddle==2.6.1
+paddleocr==2.7.3
